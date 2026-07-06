@@ -1,0 +1,6 @@
+pandas>=2.2
+openpyxl>=3.1        # lecture .xlsx
+xlrd>=2.0            # lecture .xls (ancien format)
+PySide6>=6.7
+# Build .exe (optionnel, dev uniquement) :
+# pyinstaller>=6.0

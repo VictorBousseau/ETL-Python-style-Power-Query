@@ -27,6 +27,14 @@ class Pipeline:
         self.backend = backend
         self.steps: list[Step] = []
         self._cache: list[Any] = []  # _cache[i] = table après steps[i]
+        # Points de contact avec le graphe multi-sources (posés par
+        # core.project.Project ; None en usage isolé = mono-source) :
+        # - resolve_source(nom) -> table : résout la source de droite
+        #   d'une étape combinante (jointure/append) ;
+        # - on_invalidate() : notifie le projet qu'une mutation a eu
+        #   lieu, pour propager l'invalidation aux sources dépendantes.
+        self.resolve_source = None
+        self.on_invalidate = None
 
     def __len__(self) -> int:
         return len(self.steps)
@@ -73,7 +81,9 @@ class Pipeline:
             data = self._cache[i - 1] if i > 0 else None
             step = self.steps[i]
             try:
-                self._cache.append(self.backend.apply_step(step, data))
+                self._cache.append(
+                    self.backend.apply_step(step, data, resolve=self.resolve_source)
+                )
             except Exception as exc:
                 raise StepError(i, step, exc) from exc
         return self._cache[index]
@@ -94,13 +104,24 @@ class Pipeline:
     def generate_code(self, var: str = "df") -> str:
         """Script complet exécutable tel quel : imports en tête, puis un
         bloc commenté (nom lisible de l'étape) par étape."""
-        lines = list(self.backend.imports())
+        lines = list(self.backend.imports(self.steps))
         lines.append("")
+        lines.extend(self.code_body(var))
+        return "\n".join(lines).rstrip() + "\n"
+
+    def code_body(self, var: str = "df") -> list[str]:
+        """Lignes du corps (sans imports) — bloc commenté par étape.
+
+        Utilisé tel quel par :meth:`generate_code` (mono-source) et par
+        ``Project.generate_code`` qui hoiste les imports une seule fois
+        et enchaîne les corps de chaque source dans l'ordre topologique.
+        """
+        lines: list[str] = []
         for i, step in enumerate(self.steps):
             lines.append(f"# Étape {i + 1} : {step.label()}")
             lines.append(self.backend.code_for(step, var))
             lines.append("")
-        return "\n".join(lines).rstrip() + "\n"
+        return lines
 
     # ------------------------------------------------------------------
     # Sérialisation
@@ -120,3 +141,8 @@ class Pipeline:
     # ------------------------------------------------------------------
     def _invalidate_from(self, index: int) -> None:
         del self._cache[index:]
+        if self.on_invalidate is not None:
+            # Le projet propage aux sources dépendantes (transitivement,
+            # à l'étape près). La propagation tronque les caches
+            # DIRECTEMENT, sans repasser par ce hook (anti-réentrance).
+            self.on_invalidate()

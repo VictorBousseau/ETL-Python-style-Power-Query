@@ -1,0 +1,32 @@
+# --- Python : bytecode & caches ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Environnement virtuel ---
+.venv/
+venv/
+env/
+
+# --- Build PyInstaller ---
+# Les intermédiaires (build/) sont jetables et régénérés à chaque build.
+# On garde en revanche l'exe final : dist/ est ignoré SAUF PyQuery.exe.
+build/
+dist/*
+!dist/PyQuery.exe
+
+# --- Réglages locaux de l'outillage (spécifiques à la machine) ---
+.claude/settings.local.json
+
+# --- Fichiers d'éditeurs / IDE ---
+.idea/
+.vscode/
+*.swp
+
+# --- Fichiers système ---
+.DS_Store
+Thumbs.db
+Desktop.ini

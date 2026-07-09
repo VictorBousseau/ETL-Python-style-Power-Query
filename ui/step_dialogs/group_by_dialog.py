@@ -27,11 +27,17 @@ class GroupByDialog(QDialog):
     depuis la sélection de la grille) et des agrégations (colonne +
     fonction, plusieurs possibles)."""
 
-    def __init__(self, columns: list[str], preselected: Sequence[str] = (), parent=None):
+    def __init__(
+        self,
+        columns: list[str],
+        preselected: Sequence[str] = (),
+        step: GroupByStep | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Regrouper (group by)")
         self.setMinimumWidth(380)
-        preset = set(preselected)
+        preset = set(step.by) if step is not None else set(preselected)
 
         layout = QVBoxLayout(self)
 
@@ -85,6 +91,10 @@ class GroupByDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        if step is not None:  # édition : reprendre les agrégations
+            for col, func in step.aggregations:
+                self._append_aggregation(col, func)
+
     # ------------------------------------------------------------------
     # API publique
     # ------------------------------------------------------------------
@@ -110,8 +120,11 @@ class GroupByDialog(QDialog):
         ]
 
     def _add_aggregation(self) -> None:
-        col = self._agg_column.currentText()
-        func = self._agg_func.currentText()
+        self._append_aggregation(
+            self._agg_column.currentText(), self._agg_func.currentText()
+        )
+
+    def _append_aggregation(self, col: str, func: str) -> None:
         if [col, func] in self._aggregations():
             return  # doublon : produirait deux colonnes de sortie identiques
         item = QListWidgetItem(f"{func}({col})  →  {col}_{func}")

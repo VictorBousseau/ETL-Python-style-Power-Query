@@ -46,12 +46,14 @@ class AddColumnDialog(QDialog):
         columns: list[str],
         dtypes: list[str],
         preselected: Sequence[str] = (),
+        step: AddColumnStep | None = None,
         parent=None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Créer une colonne")
         self._columns = list(columns)
         self._dtypes = dict(zip(columns, dtypes))
+        self._editing = step  # en édition, le nom courant reste autorisé
         form = QFormLayout(self)
 
         self._name = QLineEdit()
@@ -98,6 +100,17 @@ class AddColumnDialog(QDialog):
         form.addRow(buttons)
         self._step: AddColumnStep | None = None
 
+        if step is not None:  # édition
+            self._name.setText(step.new_column)
+            self._left.setCurrentText(step.left)
+            self._op.setCurrentIndex(self._op.findData(step.op))
+            if step.right_column is not None:
+                self._right_is_column.setChecked(True)
+                self._right_column.setCurrentText(step.right_column)
+            else:
+                self._right_is_constant.setChecked(True)
+                self._right_value.setText(str(step.right_value))
+
     def make_step(self) -> AddColumnStep:
         assert self._step is not None
         return self._step
@@ -113,7 +126,9 @@ class AddColumnDialog(QDialog):
         try:
             if not name:
                 raise ValueError("saisissez le nom de la nouvelle colonne")
-            if name in self._columns:
+            if name in self._columns and not (
+                self._editing is not None and name == self._editing.new_column
+            ):
                 raise ValueError(f"la colonne « {name} » existe déjà")
             right_column = right_value = None
             if self._right_is_column.isChecked():

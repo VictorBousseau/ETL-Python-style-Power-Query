@@ -1,8 +1,10 @@
-"""Dialogues des transformations « simples » : suppression, renommage,
-tri, filtre, remplacement de valeurs.
+"""Dialogues des transformations « simples » : changement de type,
+suppression, renommage, tri, filtre, remplacement de valeurs.
 
-Même convention partout : ``__init__(columns, [dtypes,] preselected)``,
-validation bloquante à l'OK, ``make_step()`` après acceptation.
+Même convention partout : ``__init__(columns, [dtypes,] preselected,
+step=None)``, validation bloquante à l'OK, ``make_step()`` après
+acceptation. ``step`` (édition d'une étape existante) pré-remplit tous
+les champs depuis ses paramètres et prime sur ``preselected``.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from core.steps import (
+    ChangeTypeStep,
     DropColumnsStep,
     FilterRowsStep,
     RenameColumnStep,
@@ -44,15 +47,63 @@ def _buttons(dialog: QDialog, on_accept) -> QDialogButtonBox:
     return box
 
 
+class ChangeTypeDialog(QDialog):
+    """Colonne + type logique cible.
+
+    Le paramètre ``nullable`` (non exposé dans l'UI) est préservé lors
+    de l'édition d'une étape existante.
+    """
+
+    def __init__(
+        self,
+        columns: list[str],
+        preselected: Sequence[str] = (),
+        step: ChangeTypeStep | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Changer le type")
+        self._nullable = step.nullable if step is not None else True
+        form = QFormLayout(self)
+        self._column = QComboBox()
+        self._column.addItems(columns)
+        if step is not None:
+            self._column.setCurrentText(step.column)
+        elif preselected:
+            self._column.setCurrentText(preselected[0])
+        self._dtype = QComboBox()
+        self._dtype.addItems(ChangeTypeStep.DTYPES)
+        if step is not None:
+            self._dtype.setCurrentText(step.dtype)
+        form.addRow("Colonne :", self._column)
+        form.addRow("Nouveau type :", self._dtype)
+        buttons = _buttons(self, self.accept)  # combos : toujours valides
+        form.addRow(buttons)
+
+    def make_step(self) -> ChangeTypeStep:
+        return ChangeTypeStep(
+            column=self._column.currentText(),
+            dtype=self._dtype.currentText(),
+            nullable=self._nullable,
+        )
+
+
 class DropColumnsDialog(QDialog):
     """Cocher les colonnes à supprimer (pré-cochées depuis la grille)."""
 
-    def __init__(self, columns: list[str], preselected: Sequence[str] = (), parent=None):
+    def __init__(
+        self,
+        columns: list[str],
+        preselected: Sequence[str] = (),
+        step: DropColumnsStep | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Supprimer des colonnes")
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Colonnes à supprimer :"))
-        self._checklist = column_checklist(columns, preselected)
+        preset = step.columns if step is not None else preselected
+        self._checklist = column_checklist(columns, preset)
         layout.addWidget(self._checklist)
         layout.addWidget(_buttons(self, self._validate_and_accept))
 
@@ -70,16 +121,26 @@ class DropColumnsDialog(QDialog):
 class RenameColumnDialog(QDialog):
     """Colonne à renommer (pré-remplie) + nouveau nom."""
 
-    def __init__(self, columns: list[str], preselected: Sequence[str] = (), parent=None):
+    def __init__(
+        self,
+        columns: list[str],
+        preselected: Sequence[str] = (),
+        step: RenameColumnStep | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Renommer une colonne")
         self._columns = list(columns)
         form = QFormLayout(self)
         self._old = QComboBox()
         self._old.addItems(columns)
-        if preselected:
+        if step is not None:
+            self._old.setCurrentText(step.old)
+        elif preselected:
             self._old.setCurrentText(preselected[0])
         self._new = QLineEdit()
+        if step is not None:
+            self._new.setText(step.new)
         form.addRow("Colonne :", self._old)
         form.addRow("Nouveau nom :", self._new)
         form.addRow(_buttons(self, self._validate_and_accept))
@@ -102,7 +163,13 @@ class RenameColumnDialog(QDialog):
 class SortRowsDialog(QDialog):
     """Clés de tri ordonnées (colonne + sens), pré-remplies depuis la grille."""
 
-    def __init__(self, columns: list[str], preselected: Sequence[str] = (), parent=None):
+    def __init__(
+        self,
+        columns: list[str],
+        preselected: Sequence[str] = (),
+        step: SortRowsStep | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Trier les lignes")
         self.setMinimumWidth(360)
@@ -128,9 +195,12 @@ class SortRowsDialog(QDialog):
         layout.addWidget(remove_button)
         layout.addWidget(_buttons(self, self._validate_and_accept))
 
-        for name in preselected:  # sélection grille = clés croissantes
-            self._column.setCurrentText(name)
-            self._add_key()
+        if step is not None:  # édition : reprendre les clés existantes
+            for col, asc in zip(step.by, step.ascending):
+                self._append_key(col, asc)
+        else:
+            for name in preselected:  # sélection grille = clés croissantes
+                self._append_key(name, True)
 
     def make_step(self) -> SortRowsStep:
         entries = [
@@ -143,8 +213,11 @@ class SortRowsDialog(QDialog):
         )
 
     def _add_key(self) -> None:
-        col = self._column.currentText()
-        asc = self._order.currentText() == "Croissant"
+        self._append_key(
+            self._column.currentText(), self._order.currentText() == "Croissant"
+        )
+
+    def _append_key(self, col: str, asc: bool) -> None:
         existing = [
             self._keys.item(i).data(Qt.ItemDataRole.UserRole)[0]
             for i in range(self._keys.count())
@@ -174,6 +247,7 @@ class FilterRowsDialog(QDialog):
         columns: list[str],
         dtypes: list[str],
         preselected: Sequence[str] = (),
+        step: FilterRowsStep | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -196,6 +270,12 @@ class FilterRowsDialog(QDialog):
         form.addRow("Valeur :", self._value)
         form.addRow(_buttons(self, self._validate_and_accept))
         self._step: FilterRowsStep | None = None
+
+        if step is not None:  # édition
+            self._column.setCurrentText(step.column)
+            self._op.setCurrentIndex(self._op.findData(step.op))
+            self._value.setText("" if step.value is None else str(step.value))
+            self._toggle_value_field()
 
     def make_step(self) -> FilterRowsStep:
         assert self._step is not None
@@ -229,6 +309,7 @@ class ReplaceValuesDialog(QDialog):
         columns: list[str],
         dtypes: list[str],
         preselected: Sequence[str] = (),
+        step: ReplaceValuesStep | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -238,10 +319,15 @@ class ReplaceValuesDialog(QDialog):
 
         self._column = QComboBox()
         self._column.addItems(columns)
-        if preselected:
+        if step is not None:
+            self._column.setCurrentText(step.column)
+        elif preselected:
             self._column.setCurrentText(preselected[0])
         self._old = QLineEdit()
         self._new = QLineEdit()
+        if step is not None:
+            self._old.setText(str(step.old_value))
+            self._new.setText(str(step.new_value))
         form.addRow("Colonne :", self._column)
         form.addRow("Valeur à remplacer :", self._old)
         form.addRow("Nouvelle valeur :", self._new)

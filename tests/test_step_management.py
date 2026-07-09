@@ -91,6 +91,18 @@ def test_broken_dependency_by_move(pipeline):
     assert list(pipeline.run()["CA"]) == [70.0, 70.0]
 
 
+def test_replace_step_invalidates_cache_from_index(pipeline):
+    """Édition d'étape : remplacement EN PLACE + recalcul depuis l'index."""
+    pipeline.run()
+    source_result = pipeline._cache[0]
+    pipeline.replace_step(1, FilterRowsStep(column="Montant", op=">", value=25.0))
+    assert len(pipeline._cache) == 1  # invalidé à partir de l'étape modifiée
+    out = pipeline.run()
+    assert pipeline._cache[0] is source_result  # l'amont n'est pas recalculé
+    assert list(out["CA"]) == [50.0, 70.0]  # seuil 25 : Nord=50, Sud=30+40
+    assert pipeline.steps[1].value == 25.0  # position inchangée
+
+
 def test_pipeline_repairable_after_error(pipeline):
     pipeline.remove_step(2)  # casse le rename
     with pytest.raises(StepError):

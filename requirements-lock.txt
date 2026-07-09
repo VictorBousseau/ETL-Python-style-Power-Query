@@ -1,0 +1,42 @@
+# Lock du BUILD reproductible de l'exécutable (voir requirements.txt pour
+# le développement). Versions EXACTES contre lesquelles dist/PyQuery.exe
+# a été bâti et validé (--selftest), fermeture transitive comprise : une
+# transitive de pyarrow ou PySide6 qui bouge peut casser le Parquet ou
+# l'affichage autant qu'une dépendance directe.
+#
+# Contenu = runtime de l'application + PyInstaller (+ toutes leurs
+# dépendances transitives). Les outils de dev exclusifs aux tests
+# (pytest, pluggy, iniconfig, Pygments, colorama) sont volontairement
+# EXCLUS — ils n'entrent pas dans l'exe.
+#
+# Régénération (depuis un venv runtime-only, ou en filtrant les 5 libs
+# de test ci-dessus) :
+#     pip install -r requirements.txt pyinstaller && pip freeze
+#
+# Reconstruire l'exe à l'identique :
+#     python -m pip install -r requirements-lock.txt
+#     python -m PyInstaller --noconfirm pyquery.spec
+
+# --- Runtime de l'application ---
+pandas==3.0.3
+numpy==2.5.1
+pyarrow==24.0.0
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+xlrd==2.0.2
+PySide6==6.11.1
+PySide6_Addons==6.11.1
+PySide6_Essentials==6.11.1
+shiboken6==6.11.1
+python-dateutil==2.9.0.post0
+six==1.17.0
+tzdata==2026.2
+
+# --- Outil de build (PyInstaller + ses dépendances) ---
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.6
+altgraph==0.17.5
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+packaging==26.2
+setuptools==83.0.0

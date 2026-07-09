@@ -26,6 +26,7 @@ class HandleNullsDialog(QDialog):
         columns: list[str],
         dtypes: list[str],
         preselected: Sequence[str] = (),
+        step: HandleNullsStep | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -44,13 +45,19 @@ class HandleNullsDialog(QDialog):
             "Colonnes concernées (aucune cochée = toutes, pour la suppression) :"
         )
         layout.addWidget(self._columns_label)
-        self._checklist = column_checklist(columns, preselected)
+        preset = step.columns if step is not None else preselected
+        self._checklist = column_checklist(columns, preset)
         layout.addWidget(self._checklist)
 
         self._value_label = QLabel("Valeur de remplissage :")
         self._value = QLineEdit()
         layout.addWidget(self._value_label)
         layout.addWidget(self._value)
+
+        if step is not None:  # édition
+            self._mode.setCurrentIndex(self._mode.findData(step.mode))
+            if step.value is not None:
+                self._value.setText(str(step.value))
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel

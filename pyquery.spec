@@ -12,23 +12,32 @@ Pièges couverts ici :
   PySide6/translations/, là où QLibraryInfo les cherche une fois gelé ;
 - moteurs Excel de pandas importés dynamiquement (openpyxl, xlrd) :
   l'analyse statique peut les manquer → hiddenimports explicites ;
+- moteur Parquet (pyarrow) importé dynamiquement par pd.read_parquet :
+  collect_all embarque ses extensions C et données. Coût de taille
+  assumé (l'exe passe de ~68 à ~110 Mo) — c'est le prix du support
+  Parquet demandé au lot 4 ; vérifié par l'autotest qui lit un .parquet ;
 - plugins Qt (dont platforms/qwindows.dll) : inclus automatiquement par
   les hooks PySide6 de PyInstaller ≥ 6 — vérifié par l'autotest
   (`PyQuery.exe --selftest`), qui ouvre une vraie fenêtre.
 """
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 # qtbase_*.qm : toutes les langues (≈ 200 Ko chacune) — la locale du
 # système de l'utilisateur final n'est pas connue au moment du build.
 datas = collect_data_files("PySide6", includes=["translations/qtbase_*.qm"])
 
+# pyarrow : moteur Parquet, chargé dynamiquement → l'analyse statique le
+# manque. collect_all récupère modules, extensions C (.pyd) et données.
+pa_datas, pa_binaries, pa_hiddenimports = collect_all("pyarrow")
+datas += pa_datas
+
 a = Analysis(
     ["main.py"],
     pathex=[],
-    binaries=[],
+    binaries=pa_binaries,
     datas=datas,
-    hiddenimports=["openpyxl", "xlrd"],
+    hiddenimports=["openpyxl", "xlrd"] + pa_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -34,6 +34,21 @@ def _install_translator(app: QApplication) -> bool:
     return loaded
 
 
+def _check_parquet() -> bool:
+    """Aller-retour Parquet en mémoire : vrai si pyarrow est disponible."""
+    try:
+        import io
+
+        import pandas as pd
+
+        buffer = io.BytesIO()
+        pd.DataFrame({"x": [1, 2]}).to_parquet(buffer)
+        buffer.seek(0)
+        return len(pd.read_parquet(buffer)) == 2
+    except Exception:
+        return False
+
+
 def _selftest(xlsx_path: str, report_path: str) -> int:
     """Autotest sans interaction : import Excel réel + rapport + capture."""
     report = Path(report_path)
@@ -47,15 +62,20 @@ def _selftest(xlsx_path: str, report_path: str) -> int:
         app.processEvents()
         preview = window.model.preview
         window.grab().save(str(report.with_suffix(".png")))
+        # Preuve que le moteur Parquet (pyarrow) est bien embarqué dans
+        # l'exe : un aller-retour read/write en mémoire. Échoue si
+        # pyarrow n'a pas été bundlé (voir collect_all dans pyquery.spec).
+        parquet_ok = _check_parquet()
         report.write_text(
             "\n".join(
                 [
                     "status=OK",
                     f"translator={translator_ok}",
+                    f"parquet={parquet_ok}",
                     f"total_rows={preview.total_rows}",
                     f"columns={preview.columns}",
                     f"steps={[s.label() for s in window.pipeline.steps]}",
-                    f"code_chars={len(window.pipeline.generate_code())}",
+                    f"code_chars={len(window.project.generate_code())}",
                 ]
             ),
             encoding="utf-8",

@@ -20,12 +20,14 @@ from core.steps import (
     LoadExcelStep,
     LoadParquetStep,
     MergeSourcesStep,
+    SortRowsStep,
 )
 
 from .header_view import TwoLineHeaderView
 from .qt import (
     QAbstractItemView,
     QAction,
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -33,11 +35,13 @@ from .qt import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSettings,
     QSpinBox,
     Qt,
     QTableView,
     QToolBar,
     QToolButton,
+    QWidget,
 )
 from .code_dialog import CodeDialog
 from .step_dialogs import (
@@ -69,7 +73,7 @@ from .sources_panel import SourcesPanel
 from .steps_panel import StepsPanel
 from .summary_panel import SummaryPanel
 from .table_model import PreviewTableModel
-from .theme import decorate
+from .theme import active_theme, apply_theme, decorate
 
 #: Nombre max de lignes affichées dans la grille (le total réel est
 #: indiqué dans la barre d'état).
@@ -180,7 +184,9 @@ class MainWindow(QMainWindow):
         # --- Grille centrale -------------------------------------------
         self.model = PreviewTableModel(self)
         self.table = QTableView()
-        self.table.setHorizontalHeader(TwoLineHeaderView(self.table))
+        self._header = TwoLineHeaderView(self.table)
+        self._header.menu_requested.connect(self._open_header_menu)
+        self.table.setHorizontalHeader(self._header)
         self.table.setModel(self.model)
         self.table.setAlternatingRowColors(True)
         # Sélection par COLONNES (clic sur l'en-tête ou une cellule =
@@ -235,6 +241,16 @@ class MainWindow(QMainWindow):
         explore_dock.setWidget(self.summary_panel)
         explore_dock.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, explore_dock)
+
+        # --- Barre de menus : Affichage → thème (clair / sombre) --------
+        # Menu natif au-dessus de la toolbar (ne réorganise pas la barre
+        # d'outils validée). La bascule est à chaud (réapplication QSS)
+        # et persistée via QSettings.
+        view_menu = self.menuBar().addMenu("Affichage")
+        self._dark_action = QAction("Mode sombre", self, checkable=True)
+        self._dark_action.setChecked(active_theme() == "dark")
+        self._dark_action.toggled.connect(self._toggle_dark_theme)
+        view_menu.addAction(self._dark_action)
 
         # --- Barre d'outils ---------------------------------------------
         # Organisation en GROUPES : un bouton-menu par famille (Fichier,
@@ -329,6 +345,23 @@ class MainWindow(QMainWindow):
         # Index de la dernière étape en erreur déjà signalée par popup
         # (évite de re-popuper à chaque clic tant que l'erreur persiste).
         self._warned_error_index: int | None = None
+
+    # ------------------------------------------------------------------
+    # Thème (clair / sombre) — présentation uniquement
+    # ------------------------------------------------------------------
+    def _toggle_dark_theme(self, dark: bool) -> None:
+        """Bascule le thème à chaud et le mémorise (QSettings).
+
+        Réappliquer la QSS repeint les widgets standard ; on force en
+        plus le repaint des mini-graphes QPainter (peinture custom) pour
+        qu'ils suivent immédiatement le nouveau thème."""
+        name = "dark" if dark else "light"
+        apply_theme(QApplication.instance(), name)
+        QSettings().setValue("theme", name)
+        # Les widgets à paintEvent custom (box-plot, bar chart) ne se
+        # repeignent pas via le seul changement de QSS : on les rafraîchit.
+        for widget in self.findChildren(QWidget):
+            widget.update()
 
     # ------------------------------------------------------------------
     # Source active : la fenêtre travaille toujours sur CE pipeline
@@ -985,6 +1018,7 @@ class MainWindow(QMainWindow):
         dups = self.backend.duplicated_rows(data)
         self.model.set_preview(self.backend.preview(dups, MAX_PREVIEW_ROWS))
         self._fit_columns()
+        self._set_header_profiles_from(dups)  # en-têtes cohérents avec le sous-ensemble
         self._status.setText(
             f"⧉ Aperçu temporaire des {len(dups)} lignes en double "
             "(exploration — aucune étape créée). Cliquez une étape pour revenir.")
@@ -1007,6 +1041,55 @@ class MainWindow(QMainWindow):
     def _drop_duplicates_action(self) -> None:
         self._open_step_dialog(DropDuplicatesDialog, False)
 
+    # --- Menu d'en-tête de colonne (caret gauche / clic droit) ---------
+    def _build_header_menu(self, column: str) -> QMenu:
+        """Menu contextuel d'une colonne, façon tableur. Chaque action
+        crée l'étape correspondante par le CHEMIN NORMAL (le même que les
+        menus / le panneau exploration) — aucun chemin parallèle."""
+        menu = QMenu(self)
+        menu.addAction("Filtrer sur cette colonne…",
+                       lambda: self._filter_on_column(column))
+        # Le tri d'en-tête AJOUTE une étape sort_rows (pas un tri visuel
+        # temporaire) — cohérent avec « tout est étape, reflété en code ».
+        menu.addAction("Trier ↑ (ajoute une étape)",
+                       lambda: self._sort_on_column(column, True))
+        menu.addAction("Trier ↓ (ajoute une étape)",
+                       lambda: self._sort_on_column(column, False))
+        menu.addSeparator()
+        menu.addAction("Changer le type…",
+                       lambda: self._open_step_dialog(
+                           ChangeTypeDialog, False, preselected=[column]))
+        menu.addAction("Supprimer cette colonne…",
+                       lambda: self._open_step_dialog(
+                           DropColumnsDialog, False, preselected=[column]))
+        menu.addSeparator()
+        menu.addAction("Analyser cette colonne (dataset complet)",
+                       lambda: self._analyze_from_header(column))
+        return menu
+
+    def _open_header_menu(self, column: str, global_pos) -> None:
+        self._build_header_menu(column).exec(global_pos)
+
+    def _sort_on_column(self, column: str, ascending: bool) -> None:
+        """Tri depuis l'en-tête = étape sort_rows mono-colonne (même kind
+        que le menu Lignes → Trier)."""
+        preview = self._final_preview()
+        if preview is None:
+            return
+        self._add_step(SortRowsStep(by=[column], ascending=[ascending]))
+
+    def _analyze_from_header(self, column: str) -> None:
+        """« Analyser » depuis l'en-tête : sélectionne la colonne et ouvre
+        le panneau exact du Lot 5 (dataset complet)."""
+        if self.model.preview is None:
+            return
+        try:
+            index = self.model.preview.columns.index(column)
+        except ValueError:
+            return
+        self.table.selectColumn(index)
+        self._analyze_column()
+
     def _fit_columns(self) -> None:
         """Ajuste les largeurs au contenu, plafonnées à MAX_COLUMN_WIDTH.
 
@@ -1018,6 +1101,30 @@ class MainWindow(QMainWindow):
         for i in range(self.model.columnCount()):
             if self.table.columnWidth(i) > MAX_COLUMN_WIDTH:
                 self.table.setColumnWidth(i, MAX_COLUMN_WIDTH)
+
+    def _update_header_profiles(self, index: int) -> None:
+        """Calcule les mini-stats d'en-tête sur l'ÉCHANTILLON (≤ 1000 lignes)
+        de l'état affiché — UNE fois par changement d'aperçu, mises en cache
+        dans l'en-tête (le scroll ne recalcule rien). Affichage pur : ne
+        touche ni le pipeline ni la codegen. Le panneau « Analyser » reste
+        la vérité exacte sur le dataset complet."""
+        try:
+            data = self.pipeline.result_at(index)
+        except StepError:
+            self._header.clear_profiles()
+            return
+        self._set_header_profiles_from(data)
+
+    def _set_header_profiles_from(self, data) -> None:
+        """Pousse à l'en-tête les profils de l'échantillon d'une table."""
+        sample = data.head(MAX_PREVIEW_ROWS)
+        # Clé = str(col) pour matcher column_name() du modèle (colonnes en
+        # chaînes) ; l'indexation column_profile utilise la vraie colonne.
+        profiles = {
+            str(col): self.backend.column_profile(sample, col)
+            for col in sample.columns
+        }
+        self._header.set_profiles(profiles)
 
     # ------------------------------------------------------------------
     # Génération du code
@@ -1062,9 +1169,11 @@ class MainWindow(QMainWindow):
                 upstream = self.pipeline.preview_at(err.index - 1, MAX_PREVIEW_ROWS)
                 self.model.set_preview(upstream)
                 self._fit_columns()
+                self._update_header_profiles(err.index - 1)
                 status += f" — aperçu figé à l'étape {err.index} (dernière valide)"
             else:
                 self.model.set_preview(None)
+                self._header.clear_profiles()
             self._status.setText(status)
             if self._warned_error_index != err.index:
                 self._warned_error_index = err.index
@@ -1074,6 +1183,7 @@ class MainWindow(QMainWindow):
         self._warned_error_index = None
         self.model.set_preview(preview)
         self._fit_columns()
+        self._update_header_profiles(index)
         self.steps_panel.set_steps(labels, current=index)
 
         shown = len(preview.rows)

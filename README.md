@@ -309,6 +309,67 @@ mutent jamais les données, un autre que rien ne fuit en type pandas.
 Si la source active est en erreur, l'analyse affiche un message clair au
 lieu de planter.
 
+## Grille interactive (en-têtes enrichis)
+
+À la manière de Data Wrangler, chaque en-tête de colonne montre, sous le
+nom et le dtype, une **mini-distribution** dessinée en QPainter :
+
+- **numérique** : mini box-plot compact (min/Q1/médiane/Q3/max) ;
+- **texte/catégoriel** : barre segmentée des valeurs dominantes — ou un
+  **aplat neutre** au-delà de ~90 % de valeurs distinctes (identifiants,
+  texte libre : la segmentation n'apporterait rien) ;
+- **tous types** : une fine barre **valide / manquant** (proportion de
+  NA d'un coup d'œil, l'info la plus utile).
+
+**Échantillon vs analyse exacte.** Les mini-headers se calculent sur
+l'**échantillon d'aperçu** (≤ 1000 lignes, déjà en cache) — instantanés,
+signalés par un marqueur `~` et un tooltip. Le panneau « Analyser »
+(dock gauche) reste la **vérité exacte sur le dataset complet**, à la
+demande. Les deux se complètent : coup d'œil immédiat vs mesure précise.
+
+**Performance.** Les stats sont calculées **une seule fois** par
+changement d'aperçu (dans `_show_step`, via `column_profile` sur
+l'échantillon) et poussées à l'en-tête ; le rendu de chaque mini-graphe
+est mis en cache en **QPixmap** (un par colonne, régénéré seulement si la
+largeur ou le thème change). Au scroll, la peinture ne fait que blitter —
+aucune stat recalculée. Mini-graphes theme-aware (clair/sombre).
+
+**Actions depuis l'en-tête.** Un **caret ▾** (clic gauche) ou le **clic
+droit** ouvre un menu : Filtrer · Trier ↑/↓ · Changer le type · Supprimer
+la colonne · Analyser. Chaque action passe par le **même**
+`_open_step_dialog(preselected=[colonne])` que les menus — l'étape
+produite est identique (testé), pas de chemin parallèle. Le **tri d'en-tête
+ajoute une étape `sort_rows`** (pas un tri d'affichage temporaire),
+cohérent avec « tout est une étape reflétée dans le code » — le menu le
+signale (« ajoute une étape »). Le clic gauche hors caret garde la
+sélection de colonne existante.
+
+## Thème et apparence
+
+- **Police Inter** (SIL Open Font License, redistribuable) — premier asset
+  bundlé du projet, dans `assets/fonts/` (Regular / Medium / SemiBold /
+  Bold, ≈ 1,6 Mo). Chargée au démarrage par `ui/fonts.py` via
+  `QFontDatabase.addApplicationFont` puis `QApplication.setFont`, dans les
+  deux chemins de `main.py`. **Fallback silencieux** sur la police système
+  (Segoe UI) si les `.ttf` manquent — jamais de crash. Licence :
+  `assets/fonts/Inter-LICENSE.txt`.
+- **Thème clair + sombre.** `ui/theme.py` est un **système de tokens** :
+  deux palettes de mêmes clés (`LIGHT`, `DARK`) définissent toutes les
+  couleurs, le rayon d'arrondi et l'échelle d'espacement ; la QSS est
+  **générée** à partir des tokens (`build_qss`). Ajuster une couleur ou un
+  rayon se fait donc à **un seul endroit** — aucune couleur n'est en dur
+  dans un widget, y compris les mini-graphes QPainter (qui lisent
+  `chart_palette()` à chaque peinture et suivent le thème).
+- **Accent bleu sobre** unique, décliné hover/pressed/sélection. La
+  sélection de grille est un accent **pâle** (texte foncé conservé),
+  reposant sur du tabulaire.
+- **Bascule à chaud** : menu **Affichage → Mode sombre** réapplique la QSS
+  sur `QApplication` (pas de redémarrage). Le choix est **persisté** entre
+  sessions via `QSettings` (défaut : clair).
+- Les couleurs **porteuses de sens** sont des tokens : bleu « exploration »
+  (bandeau lecture seule), vert « → Agir » (adouci en sombre), rouge
+  d'erreur des étapes ⚠ (lisible dans les deux thèmes).
+
 ## Architecture
 
 ```
@@ -326,18 +387,21 @@ core/                    ← aucun import Qt
     └── pandas_backend.py  exécution + génération de code pandas + exports
 ui/                      ← PySide6 uniquement, zéro logique de transformation
 ├── qt.py                point d'entrée unique des imports Qt (portage PyQt6 = ce fichier)
-├── theme.py             QSS centralisée + table d'icônes ACTION_ICONS (icônes
-│                        système QStyle ou glyphes Unicode — zéro asset à bundler ;
-│                        tout nouveau bouton passe par decorate())
-├── main_window.py       orchestration (Project + source active, rien d'autre)
+├── theme.py             système de tokens (LIGHT/DARK) → QSS générée + thème clair/
+│                        sombre + chart_palette() ; table d'icônes ACTION_ICONS
+│                        (QStyle ou glyphes Unicode) ; tout passe par decorate()
+├── fonts.py             chargement de la police Inter (asset bundlé, fallback système)
+├── main_window.py       orchestration (Project + source active, thème, rien d'autre)
 ├── table_model.py       QAbstractTableModel sur TablePreview (+ formatage d'affichage)
-├── header_view.py       en-tête deux lignes nom/dtype (dtype secondaire)
+├── header_view.py       en-tête enrichi nom/dtype/mini-distribution (QPainter,
+│                        cache pixmap) + caret/menu d'en-tête + tooltip échantillon
 ├── sources_panel.py     panneau « Sources » (bascule, résultat, renommer)
 ├── steps_panel.py       panneau « Étapes appliquées » (source active)
 ├── summary_panel.py     panneau « Exploration » lecture seule (stats, mini-graphes QPainter)
 ├── code_dialog.py       panneau du code généré (copier / exporter .py)
 └── step_dialogs/        une boîte de dialogue par transformation
-main.py                  lancement (+ mode --selftest pour le packaging)
+assets/fonts/            police Inter (.ttf) + licence OFL — premier asset bundlé
+main.py                  lancement (police + thème ; + mode --selftest pour le packaging)
 ```
 
 - Le résultat de chaque étape est mis en **cache** ; modifier/supprimer/
@@ -419,6 +483,9 @@ Le [pyquery.spec](pyquery.spec) traite les pièges classiques :
 - **Moteur Parquet** : `pyarrow` est chargé dynamiquement par
   `pd.read_parquet` → `collect_all("pyarrow")` embarque ses extensions C
   (l'autotest lit un `.parquet` en mémoire pour le vérifier) ;
+- **Police Inter** : les `.ttf` d'`assets/fonts/` sont ajoutés aux `datas`
+  et cherchés via `sys._MEIPASS` une fois gelé ; l'autotest expose
+  `font_loaded=True` (famille « Inter » présente dans `QFontDatabase`) ;
 - **Plugins Qt** (dont `platforms/qwindows.dll`) : inclus par les hooks
   PySide6 de PyInstaller ≥ 6 ; vérifié par l'autotest ci-dessous ;
 - **UPX désactivé** : la compression aggrave les faux positifs antivirus.
@@ -489,6 +556,17 @@ en QPainter natif), vue d'ensemble (lignes/doublons/mémoire), raccourcis
 d'action vers les dialogues d'étapes existants. Découplé (stats dans le
 backend, structures pures), calcul à la demande sur le dataset complet,
 n'ajoute jamais d'étape.
+Fait en v1.5 lot 6 : **direction artistique** — police Inter (premier
+asset bundlé), système de tokens `LIGHT`/`DARK` → QSS générée, thème
+clair + sombre avec bascule à chaud (menu Affichage) et persistance
+QSettings, accent bleu sobre, sélection de grille pâle. Zéro changement
+de comportement.
+Fait en v1.5 lot 7 : **grille interactive** façon Data Wrangler —
+en-têtes enrichis (mini box-plot / barre segmentée / barre valide-
+manquant, calculés sur l'échantillon, cache pixmap par colonne), menu
+d'en-tête (caret + clic droit) routant vers les mêmes étapes que les
+menus, tri d'en-tête = étape `sort_rows`. Affichage pur : ne touche ni
+pipeline ni codegen.
 
 - **Histogramme numérique** dans le résumé (bins calculés côté backend)
   — le box-plot actuel se dessine des seules stats ; un histogramme

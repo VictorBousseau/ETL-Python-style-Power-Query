@@ -10,9 +10,10 @@ import sys
 import traceback
 from pathlib import Path
 
+from ui.fonts import load_application_font
 from ui.main_window import MainWindow
-from ui.qt import QApplication, QLibraryInfo, QLocale, QTranslator
-from ui.theme import apply_theme
+from ui.qt import QApplication, QFontDatabase, QLibraryInfo, QLocale, QTranslator
+from ui.theme import DEFAULT_THEME, apply_theme
 
 
 def _install_translator(app: QApplication) -> bool:
@@ -49,13 +50,36 @@ def _check_parquet() -> bool:
         return False
 
 
+def _silence_modals() -> None:
+    """Neutralise les boîtes de dialogue modales pour le mode diagnostic.
+
+    Le ``--selftest`` tourne SANS utilisateur : un ``QMessageBox`` (ex.
+    fichier d'entrée introuvable) bloquerait le process indéfiniment au
+    lieu de reporter l'échec. On les remplace par des no-op → l'autotest
+    écrit ``status=FAIL`` et rend la main."""
+    from ui.qt import QMessageBox
+
+    for name in ("warning", "information", "critical", "question", "about"):
+        setattr(QMessageBox, name, staticmethod(lambda *a, **k: None))
+
+
 def _selftest(xlsx_path: str, report_path: str) -> int:
     """Autotest sans interaction : import Excel réel + rapport + capture."""
     report = Path(report_path)
     try:
         app = QApplication(sys.argv)
+        _silence_modals()  # le diagnostic ne doit jamais se figer sur un modal
+        if not Path(xlsx_path).exists():
+            report.write_text(
+                f"status=FAIL\nfichier d'entrée introuvable : {xlsx_path}",
+                encoding="utf-8",
+            )
+            return 1
+        # Police AVANT la fenêtre (les deux chemins) ; font_ok prouve que
+        # la famille « Inter » est bien chargée depuis l'asset bundlé.
+        font_ok = load_application_font(app)
         translator_ok = _install_translator(app)
-        apply_theme(app)
+        apply_theme(app, DEFAULT_THEME)
         window = MainWindow()
         window.show()
         window.load_file(xlsx_path)
@@ -72,6 +96,9 @@ def _selftest(xlsx_path: str, report_path: str) -> int:
                     "status=OK",
                     f"translator={translator_ok}",
                     f"parquet={parquet_ok}",
+                    f"font_loaded={font_ok}",
+                    f"font_family={app.font().family()}",
+                    f"inter_registered={'Inter' in QFontDatabase.families()}",
                     f"total_rows={preview.total_rows}",
                     f"columns={preview.columns}",
                     f"steps={[s.label() for s in window.pipeline.steps]}",
@@ -91,8 +118,13 @@ def main() -> int:
         return _selftest(sys.argv[2], sys.argv[3])
     app = QApplication(sys.argv)
     app.setApplicationName("PyQuery")
+    app.setOrganizationName("PyQuery")  # pour QSettings (thème mémorisé)
+    load_application_font(app)
     _install_translator(app)
-    apply_theme(app)
+    # Thème mémorisé entre sessions (QSettings) ; défaut : clair.
+    from ui.qt import QSettings
+    saved = QSettings().value("theme", DEFAULT_THEME)
+    apply_theme(app, saved if isinstance(saved, str) else DEFAULT_THEME)
     window = MainWindow()
     window.show()
     return app.exec()

@@ -27,6 +27,11 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files
 # système de l'utilisateur final n'est pas connue au moment du build.
 datas = collect_data_files("PySide6", includes=["translations/qtbase_*.qm"])
 
+# Police Inter (premier asset bundlé, ≈ 1,6 Mo) : embarquée sous
+# assets/fonts/ où ui/fonts.py la cherche (via sys._MEIPASS une fois
+# gelé). L'autotest prouve font_loaded=True dans l'exe.
+datas += [("assets/fonts", "assets/fonts")]
+
 # pyarrow : moteur Parquet, chargé dynamiquement → l'analyse statique le
 # manque. collect_all récupère modules, extensions C (.pyd) et données.
 pa_datas, pa_binaries, pa_hiddenimports = collect_all("pyarrow")

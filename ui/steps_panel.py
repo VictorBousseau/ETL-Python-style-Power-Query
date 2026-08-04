@@ -86,13 +86,16 @@ class StepsPanel(QWidget):
 
     def set_error(self, index: int, message: str) -> None:
         """Signale l'étape fautive : préfixe ⚠ (visible même sélectionnée),
-        fond rouge et message en tooltip."""
+        fond rouge et message en tooltip. Couleurs LUES sur le thème actif
+        (le rouge d'erreur reste lisible en clair comme en sombre)."""
+        from .theme import token
+
         item = self._list.item(index)
         if item is not None:
             if not item.text().startswith("⚠"):
                 item.setText(f"⚠ {item.text()}")
-            item.setBackground(QColor("#ffd6d6"))
-            item.setForeground(QColor("#8b0000"))
+            item.setBackground(QColor(token("error_bg")))
+            item.setForeground(QColor(token("error_fg")))
             item.setToolTip(message)
 
     def current_step(self) -> int:

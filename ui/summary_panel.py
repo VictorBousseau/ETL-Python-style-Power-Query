@@ -33,10 +33,7 @@ from .qt import (
     QWidget,
     Signal,
 )
-
-_ACCENT = QColor("#3b78c3")
-_ACCENT_SOFT = QColor("#cfe0f3")
-_TRACK = QColor("#e8e8e8")
+from .theme import chart_palette
 
 
 def _fmt(x: float) -> str:
@@ -61,6 +58,8 @@ class _BarChart(QWidget):
     def paintEvent(self, event) -> None:
         if not self._rows:
             return
+        # Couleurs LUES sur le thème actif à chaque peinture (suit clair/sombre).
+        c = chart_palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         fm = p.fontMetrics()
@@ -74,16 +73,16 @@ class _BarChart(QWidget):
         for i, (value, count, pct) in enumerate(self._rows):
             y = i * row_h
             text = fm.elidedText(str(value), Qt.TextElideMode.ElideRight, label_w)
-            p.setPen(QColor("#333333"))
+            p.setPen(QColor(c["text"]))
             p.drawText(0, y, label_w, row_h,
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, text)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(_TRACK)
+            p.setBrush(QColor(c["track"]))
             p.drawRect(x0, y + 5, bar_max, row_h - 12)
             width = int(bar_max * count / top)
-            p.setBrush(_ACCENT)
+            p.setBrush(QColor(c["bar"]))
             p.drawRect(x0, y + 5, width, row_h - 12)
-            p.setPen(QColor("#555555"))
+            p.setPen(QColor(c["text_muted"]))
             p.drawText(x0 + bar_max + 4, y, count_w, row_h,
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        f"{count}  ({pct:.0f}%)")
@@ -104,9 +103,9 @@ class _BoxPlot(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, event) -> None:
+        c = chart_palette()  # couleurs du thème actif (clair/sombre)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fm = p.fontMetrics()
         span = self._hi - self._lo
         m = 8
         w = self.width() - 2 * m
@@ -118,14 +117,14 @@ class _BoxPlot(QWidget):
                 return m + w // 2
             return int(m + w * (v - self._lo) / span)
 
-        p.setPen(QColor("#999999"))
+        p.setPen(QColor(c["line"]))
         p.drawLine(x(self._lo), y + h // 2, x(self._hi), y + h // 2)  # moustache
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(_ACCENT_SOFT)
+        p.setBrush(QColor(c["bar_soft"]))
         p.drawRect(x(self._q1), y, max(1, x(self._q3) - x(self._q1)), h)  # boîte
-        p.setPen(QColor(_ACCENT))
+        p.setPen(QColor(c["bar"]))
         p.drawLine(x(self._med), y - 2, x(self._med), y + h + 2)          # médiane
-        p.setPen(QColor("#777777"))
+        p.setPen(QColor(c["text_muted"]))
         p.drawText(m, y + h + 2, w // 2, 16,
                    Qt.AlignmentFlag.AlignLeft, _fmt(self._lo))
         p.drawText(m + w // 2, y + h + 2, w // 2, 16,
@@ -167,6 +166,7 @@ class SummaryPanel(QWidget):
 
         buttons = QHBoxLayout()
         self._analyze = QPushButton("Analyser la colonne")
+        self._analyze.setObjectName("primaryButton")  # accent (bouton d'action principal)
         self._analyze.setToolTip("Statistiques de la colonne sélectionnée, "
                                  "calculées sur le dataset complet")
         self._analyze.clicked.connect(self.analyze_requested.emit)
